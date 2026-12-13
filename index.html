@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anatolia Service Manager</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f6f2ea;color:#2b2118}
+  header{background:#7a3b22;color:#fff;padding:16px}
+  h1{margin:0;font-size:1.4rem} h2{font-size:1.1rem;margin-top:0}
+  main{max-width:1000px;margin:auto;padding:16px}
+  section{background:#fff;border-radius:10px;padding:16px;margin-bottom:16px;overflow-x:auto}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+  .table{border:2px solid transparent;border-radius:10px;padding:14px;cursor:pointer;color:#fff;background:#3d7a4a;font:inherit}
+  .table.busy{background:#b0452f} .table.sel{border-color:#000}
+  button,select,input{font:inherit;padding:7px 10px;border-radius:6px;border:1px solid #bbb}
+  button{cursor:pointer;background:#fff}
+  table{width:100%;border-collapse:collapse} td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+</style>
+</head>
+<body>
+<header><h1>Anatolia – Service Manager</h1><div id="summary"></div></header>
+<main>
+  <section><h2>Dining Area</h2><div class="grid" id="tables"></div></section>
+  <section id="detail"><h2>Table</h2><p>Select a table.</p></section>
+  <section>
+    <h2>Service Staff</h2>
+    <div class="row">
+      <input id="staffName" placeholder="Staff name">
+      <button onclick="addStaff()">Add</button>
+    </div>
+    <table id="staff"></table>
+  </section>
+  <section>
+    <h2>Today's Turnover Statistics</h2>
+    <p id="totals"></p>
+    <table id="stats"></table>
+  </section>
+  <button onclick="resetAll()">Reset all data</button>
+</main>
+<script>
+const TABLE_COUNT = 12;
+const MENU = [["Lentil Soup",120],["Stuffed Vine Leaves",180],["Lamb Stew",420],["Grilled Sea Bass",460],["Baklava",190],["Ayran",60],["Turkish Tea",40]];
+const KEY = "anatolia-service";
+
+function fresh(){
+  return {tables:Array.from({length:TABLE_COUNT},(_,i)=>({no:i+1,busy:false,guests:0,waiter:"",since:0,orders:[]})),
+          staff:[],history:[]};
+}
+let data = fresh(), selected = null;
+try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch(e) {}
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const total = orders => orders.reduce((s,o)=>s+o.price*o.qty,0);
+const minutes = since => Math.floor((Date.now()-since)/60000);
+
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(data)); } catch(e) {} render(); }
+
+function select(i){ selected = i; render(); }
+
+function seat(){
+  const t = data.tables[selected];
+  t.busy = true;
+  t.guests = Number($("guests").value);
+  t.waiter = $("waiter").value;
+  t.since = Date.now();
+  t.orders = [];
+  save();
+}
+
+function addOrder(){
+  const t = data.tables[selected];
+  const [name,price] = MENU[$("item").value];
+  const qty = Math.max(1, parseInt($("qty").value) || 1);
+  const found = t.orders.find(o=>o.name===name);
+  if(found) found.qty += qty; else t.orders.push({name,price,qty});
+  save();
+}
+
+function removeOrder(i){ data.tables[selected].orders.splice(i,1); save(); }
+
+function closeTable(){
+  const t = data.tables[selected];
+  if(!confirm("Close table " + t.no + "? Total: " + total(t.orders) + " TL")) return;
+  data.history.push({table:t.no,guests:t.guests,mins:minutes(t.since),total:total(t.orders),waiter:t.waiter,date:new Date().toDateString()});
+  Object.assign(t,{busy:false,guests:0,waiter:"",since:0,orders:[]});
+  save();
+}
+
+function addStaff(){
+  const name = $("staffName").value.trim();
+  if(!name || data.staff.some(s=>s.name===name)) return;
+  data.staff.push({name,onDuty:true});
+  $("staffName").value = "";
+  save();
+}
+
+function toggleDuty(i){ data.staff[i].onDuty = !data.staff[i].onDuty; save(); }
+
+function resetAll(){
+  if(confirm("Delete all data?")){ data = fresh(); selected = null; save(); }
+}
+
+function renderDetail(){
+  if(selected === null){ $("detail").innerHTML = "<h2>Table</h2><p>Select a table.</p>"; return; }
+  const t = data.tables[selected];
+  let html = "<h2>Table " + t.no + "</h2>";
+  if(!t.busy){
+    const waiters = data.staff.filter(s=>s.onDuty).map(s=>"<option>"+esc(s.name)+"</option>").join("");
+    html += '<div class="row">Guests <select id="guests">' + [1,2,3,4,5,6].map(n=>"<option>"+n+"</option>").join("") +
+      '</select> Waiter <select id="waiter"><option value="">-</option>' + waiters +
+      '</select><button onclick="seat()">Seat guests</button></div>';
+  } else {
+    html += "<p>" + t.guests + " guests · " + esc(t.waiter || "no waiter") + " · " + minutes(t.since) + " min</p>" +
+      '<div class="row"><select id="item">' + MENU.map((m,i)=>'<option value="'+i+'">'+m[0]+" – "+m[1]+" TL</option>").join("") +
+      '</select><input id="qty" type="number" min="1" value="1" style="width:70px"><button onclick="addOrder()">Add order</button></div><table>' +
+      t.orders.map((o,i)=>"<tr><td>"+o.qty+" × "+o.name+"</td><td>"+o.qty*o.price+' TL</td><td><button onclick="removeOrder('+i+')">Remove</button></td></tr>').join("") +
+      "</table><p><b>Total: " + total(t.orders) + ' TL</b></p><button onclick="closeTable()">Pay and free table</button>';
+  }
+  $("detail").innerHTML = html;
+}
+
+function render(){
+  const busy = data.tables.filter(t=>t.busy);
+  $("summary").textContent = "Occupied: " + busy.length + " · Free: " + (data.tables.length-busy.length);
+  $("tables").innerHTML = data.tables.map((t,i)=>
+    '<button class="table'+(t.busy?" busy":"")+(i===selected?" sel":"")+'" onclick="select('+i+')"><b>Table '+t.no+"</b><br>"+(t.busy?"Occupied":"Free")+"</button>").join("");
+  renderDetail();
+
+  $("staff").innerHTML = "<tr><th>Name</th><th>Status</th><th>Active tables</th></tr>" + data.staff.map((s,i)=>
+    "<tr><td>"+esc(s.name)+'</td><td><button onclick="toggleDuty('+i+')">'+(s.onDuty?"On duty":"Off duty")+"</button></td><td>"+
+    (busy.filter(t=>t.waiter===s.name).map(t=>t.no).join(", ") || "-")+"</td></tr>").join("");
+
+  const today = data.history.filter(h=>h.date===new Date().toDateString());
+  const sum = (list,k) => list.reduce((s,h)=>s+h[k],0);
+  const avg = list => list.length ? Math.round(sum(list,"mins")/list.length) : 0;
+  $("totals").textContent = "Completed visits: " + today.length + " · Guests: " + sum(today,"guests") +
+    " · Revenue: " + sum(today,"total") + " TL · Avg. stay: " + avg(today) + " min · Turnover rate: " +
+    (today.length/data.tables.length).toFixed(2) + " per table";
+  $("stats").innerHTML = "<tr><th>Table</th><th>Turnovers</th><th>Avg. stay (min)</th><th>Revenue (TL)</th></tr>" +
+    data.tables.map(t=>{
+      const list = today.filter(h=>h.table===t.no);
+      return "<tr><td>"+t.no+"</td><td>"+list.length+"</td><td>"+avg(list)+"</td><td>"+sum(list,"total")+"</td></tr>";
+    }).join("");
+}
+render();
+</script>
+</body>
+</html>
